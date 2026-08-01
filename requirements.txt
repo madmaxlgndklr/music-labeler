@@ -1,0 +1,2 @@
+mutagen>=1.47
+musicbrainzngs>=0.7.1

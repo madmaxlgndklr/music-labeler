@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+cdtag-venv/
+
+# PyInstaller / build output
+build/
+dist/
+*.spec
+*.manifest
+
+# Installer output
+packaging/windows/Output/
+*.exe.bak
+selftest.txt
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
