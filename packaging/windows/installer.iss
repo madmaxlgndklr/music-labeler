@@ -3,7 +3,7 @@
 ; Produces Output\MusicLabeler-Setup-<version>.exe
 
 #define AppName "Music Labeler"
-#define AppVersion "1.0.0"
+#define AppVersion "1.0.1"
 #define AppPublisher "madmaxlgndklr"
 #define AppURL "https://github.com/madmaxlgndklr/music-labeler"
 #define GuiExe "CDTagger.exe"
@@ -35,9 +35,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "addtopath"; Description: "Add the 'cdtag' command-line tool to my PATH"; GroupDescription: "Command line:"; Flags: unchecked
 
 [Files]
-Source: "..\..\dist\CDTagger.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\dist\cdtag.exe";    DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\README.md";         DestDir: "{app}"; Flags: ignoreversion isreadme
+; GUI is a PyInstaller one-folder build (avoids the antivirus false positives
+; that one-file self-extracting exes trigger). Ship the whole folder.
+Source: "..\..\dist\CDTagger\CDTagger.exe";  DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\CDTagger\_internal\*";   DestDir: "{app}\_internal"; \
+  Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\dist\cdtag.exe";              DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\README.md";                   DestDir: "{app}"; Flags: ignoreversion isreadme
 
 [Icons]
 Name: "{group}\CD Tagger";                       Filename: "{app}\{#GuiExe}"

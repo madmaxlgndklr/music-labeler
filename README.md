@@ -24,8 +24,13 @@ Download **`MusicLabeler-Setup-x.y.z.exe`** from the
 it. It installs the **CD Tagger** app (Start Menu + optional desktop icon) and,
 if you tick the box, the `cdtag` command-line tool on your PATH.
 
-Prefer no installer? Grab the standalone **`CDTagger.exe`** (GUI) or
-**`cdtag.exe`** (CLI) from the same page — they run as-is, nothing to install.
+Prefer no installer? Grab **`CDTagger-windows.zip`** (GUI — unzip and run
+`CDTagger.exe` from the folder) or **`cdtag.exe`** (CLI) from the same page.
+
+> **If Windows warns you:** the apps aren't code-signed yet, so SmartScreen may
+> say *"Windows protected your PC"* — click **More info → Run anyway**. This is
+> the normal prompt for a new indie app, not a virus. (The builds are verified
+> clean against Windows Defender.)
 
 ### Linux
 Download the source (or clone), then:

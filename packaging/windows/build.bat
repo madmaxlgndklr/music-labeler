@@ -10,8 +10,8 @@ py -3 -m pip install --upgrade pip pyinstaller mutagen musicbrainzngs || goto :e
 echo === Building CLI (cdtag.exe) ===
 py -3 -m PyInstaller --onefile --console --name cdtag --clean cdtag.py || goto :err
 
-echo === Building GUI (CDTagger.exe) ===
-py -3 -m PyInstaller --onefile --windowed --name CDTagger --clean cdtag_gui.py || goto :err
+echo === Building GUI (CDTagger, one-folder to avoid AV false positives) ===
+py -3 -m PyInstaller --onedir --windowed --noupx --name CDTagger --clean cdtag_gui.py || goto :err
 
 echo.
 echo Done. Binaries are in the dist\ folder:

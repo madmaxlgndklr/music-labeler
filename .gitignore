@@ -22,3 +22,5 @@ selftest.txt
 Thumbs.db
 .idea/
 .vscode/
+release-assets/
+publish-release.sh
