@@ -83,6 +83,11 @@ class App(tk.Tk):
         ttk.Checkbutton(opts, text="Rename files to '## - Title'",
                         variable=self.rename_var,
                         ).grid(row=1, column=0, sticky="w", padx=6, pady=2)
+        self.disc_album_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            opts, variable=self.disc_album_var,
+            text="Box set: tag each disc as its own album",
+        ).grid(row=2, column=0, columnspan=3, sticky="w", padx=6, pady=2)
 
         btns = ttk.Frame(self)
         btns.pack(fill="x", **pad)
@@ -125,6 +130,7 @@ class App(tk.Tk):
         mode = self.mode_var.get()
         args = cdtag.build_args(
             folder, batch=(mode == "batch"), boxset=(mode == "boxset"),
+            disc_as_album=self.disc_album_var.get(),
             apply=apply, cover=self.cover_var.get(),
             cover_size=self.size_var.get(), rename=self.rename_var.get())
         writer = _QueueWriter(self.q)

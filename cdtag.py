@@ -684,15 +684,23 @@ def run_boxset(args) -> int:
             print()
             continue
         medium = mediums[pos - 1]
+        disc_title = medium.get("title") or rel.album
+        if getattr(args, "disc_as_album", False):
+            # Each disc is its own single-disc album (album = disc title, disc 1).
+            album, disc_no_tag = disc_title, 1
+        else:
+            # One box-set album spanning all discs (album = box title, real disc no).
+            album, disc_no_tag = rel.album, pos
         disc_rel = ReleaseMeta(
-            release_id=rel.release_id, album=rel.album,
+            release_id=rel.release_id, album=album,
             album_artist=rel.album_artist, album_artist_id=rel.album_artist_id,
-            date=rel.date, tracks=_medium_tracks(medium, pos, credit))
-        print(f"  -> disc {pos}: {medium.get('title') or rel.album}")
+            date=rel.date, tracks=_medium_tracks(medium, disc_no_tag, credit))
+        print(f"  -> disc {pos}: {disc_title}"
+              + (f"  (album = \"{album}\")" if album != disc_title else ""))
         if apply_release(d, files, disc_rel, args):
             processed += 1
-            log.append(f"TAGGED {d.name}  ->  {rel.album}, disc {pos} "
-                       f"({medium.get('title','')}), {len(files)} tracks")
+            log.append(f"TAGGED {d.name}  ->  album \"{album}\" "
+                       f"(box disc {pos}: {disc_title}), {len(files)} tracks")
         else:
             log.append(f"SKIP   {d.name}  (aborted / dry-run)")
         print()
@@ -756,8 +764,9 @@ def write_batch_log(path: Path, root: Path, entries: list[str],
         fh.write(f"{header}{body}\n{summary}\n\n")
 
 
-def build_args(folder, *, batch=False, boxset=False, apply=False, cover=True,
-               cover_size="500", rename=True, log=None) -> SimpleNamespace:
+def build_args(folder, *, batch=False, boxset=False, disc_as_album=False,
+               apply=False, cover=True, cover_size="500", rename=True,
+               log=None) -> SimpleNamespace:
     """Construct the options object that run_batch/apply_release expect.
 
     Used by the GUI (and tests) instead of argparse. `apply=False` means
@@ -765,6 +774,7 @@ def build_args(folder, *, batch=False, boxset=False, apply=False, cover=True,
     """
     return SimpleNamespace(
         folder=Path(folder), batch=batch, box_set=boxset,
+        disc_as_album=disc_as_album,
         release_id=None, disc_id=None, search=None,
         no_rename=not rename, no_cover=not cover, cover_size=cover_size,
         dry_run=not apply, yes=True, log=Path(log) if log else None)
@@ -822,6 +832,9 @@ def main(argv=None) -> int:
     ap.add_argument("--box-set", action="store_true",
                     help="treat FOLDER as one box set whose subfolders are its "
                          "discs; map each subfolder to a disc of one release")
+    ap.add_argument("--disc-as-album", action="store_true",
+                    help="box-set mode: tag each disc as its own album (album = "
+                         "disc title) instead of one album spanning all discs")
     ap.add_argument("--log", type=Path, metavar="FILE",
                     help="append a per-folder match/skip summary to FILE "
                          "(batch mode)")
