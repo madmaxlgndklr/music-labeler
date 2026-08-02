@@ -56,25 +56,33 @@ class App(tk.Tk):
             side="left", fill="x", expand=True, padx=6)
         ttk.Button(top, text="Browse…", command=self._browse).pack(side="left")
 
+        mode = ttk.LabelFrame(self, text="What is this folder?")
+        mode.pack(fill="x", **pad)
+        self.mode_var = tk.StringVar(value="single")
+        ttk.Radiobutton(mode, variable=self.mode_var, value="single",
+                        text="A single album").grid(
+            row=0, column=0, sticky="w", padx=6, pady=1)
+        ttk.Radiobutton(mode, variable=self.mode_var, value="batch",
+                        text="A folder of album subfolders (batch)").grid(
+            row=1, column=0, sticky="w", padx=6, pady=1)
+        ttk.Radiobutton(mode, variable=self.mode_var, value="boxset",
+                        text="A box set (subfolders are its discs)").grid(
+            row=2, column=0, sticky="w", padx=6, pady=1)
+
         opts = ttk.LabelFrame(self, text="Options")
         opts.pack(fill="x", **pad)
-        self.batch_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            opts, variable=self.batch_var,
-            text="This folder contains multiple album subfolders (batch)",
-        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=6, pady=2)
         self.cover_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(opts, text="Embed cover art", variable=self.cover_var,
-                        ).grid(row=1, column=0, sticky="w", padx=6)
-        ttk.Label(opts, text="Size:").grid(row=1, column=1, sticky="e")
+                        ).grid(row=0, column=0, sticky="w", padx=6)
+        ttk.Label(opts, text="Size:").grid(row=0, column=1, sticky="e")
         self.size_var = tk.StringVar(value="500")
         ttk.Combobox(opts, textvariable=self.size_var, width=6, state="readonly",
                      values=["250", "500", "1200", "max"],
-                     ).grid(row=1, column=2, sticky="w", padx=(0, 6))
+                     ).grid(row=0, column=2, sticky="w", padx=(0, 6))
         self.rename_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(opts, text="Rename files to '## - Title'",
                         variable=self.rename_var,
-                        ).grid(row=2, column=0, sticky="w", padx=6, pady=2)
+                        ).grid(row=1, column=0, sticky="w", padx=6, pady=2)
 
         btns = ttk.Frame(self)
         btns.pack(fill="x", **pad)
@@ -114,10 +122,11 @@ class App(tk.Tk):
         self._clear()
         self._set_running(True, apply)
 
+        mode = self.mode_var.get()
         args = cdtag.build_args(
-            folder, batch=self.batch_var.get(), apply=apply,
-            cover=self.cover_var.get(), cover_size=self.size_var.get(),
-            rename=self.rename_var.get())
+            folder, batch=(mode == "batch"), boxset=(mode == "boxset"),
+            apply=apply, cover=self.cover_var.get(),
+            cover_size=self.size_var.get(), rename=self.rename_var.get())
         writer = _QueueWriter(self.q)
 
         def work():

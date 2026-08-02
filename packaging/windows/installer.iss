@@ -3,7 +3,7 @@
 ; Produces Output\MusicLabeler-Setup-<version>.exe
 
 #define AppName "Music Labeler"
-#define AppVersion "1.0.1"
+#define AppVersion "1.0.2"
 #define AppPublisher "madmaxlgndklr"
 #define AppURL "https://github.com/madmaxlgndklr/music-labeler"
 #define GuiExe "CDTagger.exe"

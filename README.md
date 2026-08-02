@@ -86,6 +86,26 @@ Name folders `Artist Name - Album Name`. Two special cases are handled:
 - **Compilations:** `Various Artists - <album>` (also `Soundtrack`, `VA`)
   searches by album title only, since each track has a different artist.
 
+### Box sets
+
+A **box set** is a parent folder whose subfolders are the *discs* of one
+release (often named by disc theme, not as standalone albums), e.g.:
+
+```
+Garth Brooks - Blame It All on My Roots (Box Set)/
+  Garth Brooks - Blue-Eyed Soul/          (11 tracks)
+  Garth Brooks - Classic Rock/            (11 tracks)
+  Garth Brooks - The Ultimate Hits (Disc 1)/   (17 tracks)
+  …
+```
+
+Pick **"A box set"** in the app, or use `--box-set` on the command line. It
+finds the one box-set release, maps each subfolder to the correct disc (by
+track count, disambiguated by disc title), and tags every track with the box
+set as the album and the right disc number. DVD/video discs in the release are
+ignored. Use this instead of *batch* when the subfolders aren't standalone
+albums — batch would search each disc name as its own album and mis-match.
+
 In batch mode with `--yes`, each folder is matched to the pressing whose track
 count fits and, among those, the **earliest-dated** one (truest original release
 year). Anything it can't match confidently — including in-progress `Unknown

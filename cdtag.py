@@ -104,26 +104,32 @@ def mb_init():
     mb.set_useragent(APP_NAME, APP_VERSION, CONTACT)
 
 
+def _medium_tracks(medium: dict, disc_no: int, release_credit) -> list[TrackMeta]:
+    """Parse one medium (disc) into TrackMeta, numbered within the disc."""
+    tracks: list[TrackMeta] = []
+    for tr in medium.get("track-list", []):
+        rec = tr.get("recording", {})
+        raw = str(tr.get("number") or tr.get("position") or "")
+        num = int(raw) if raw.isdigit() else len(tracks) + 1
+        # Track artist credit (may differ from album artist, e.g. compilations).
+        ac = rec.get("artist-credit") or release_credit or []
+        artist_name, artist_id = _join_artist_credit(ac)
+        tracks.append(TrackMeta(
+            number=num,
+            disc=disc_no,
+            title=rec.get("title") or tr.get("title") or f"Track {num}",
+            artist=artist_name,
+            artist_id=artist_id,
+            recording_id=rec.get("id", ""),
+        ))
+    return tracks
+
+
 def _flatten_tracks(release: dict) -> list[TrackMeta]:
+    credit = release.get("artist-credit") or []
     tracks: list[TrackMeta] = []
     for disc_i, medium in enumerate(release.get("medium-list", []), start=1):
-        for tr in medium.get("track-list", []):
-            rec = tr.get("recording", {})
-            # Prefer the track-level number; fall back to position.
-            num = int(tr.get("number") or tr.get("position") or (len(tracks) + 1)) \
-                if str(tr.get("number") or tr.get("position") or "").isdigit() \
-                else len(tracks) + 1
-            # Track artist credit (may differ from album artist, e.g. compilations).
-            ac = rec.get("artist-credit") or release.get("artist-credit") or []
-            artist_name, artist_id = _join_artist_credit(ac)
-            tracks.append(TrackMeta(
-                number=num,
-                disc=disc_i,
-                title=rec.get("title") or tr.get("title") or f"Track {num}",
-                artist=artist_name,
-                artist_id=artist_id,
-                recording_id=rec.get("id", ""),
-            ))
+        tracks.extend(_medium_tracks(medium, disc_i, credit))
     return tracks
 
 
@@ -216,6 +222,36 @@ def _disc_track_count(r: dict, disc_no: int) -> int | None:
     if 1 <= disc_no <= len(ml):
         return ml[disc_no - 1].get("track-count")
     return None
+
+
+# Edition/format noise to strip from a box-set title before searching.
+_EDITION_RE = re.compile(
+    r"\s*[\(\[][^\)\]]*\b(box\s*set|deluxe|expanded|special\s+edition|"
+    r"collector'?s?|anniversary|limited\s+edition|remaster(?:ed)?)\b[^\)\]]*[\)\]]",
+    re.IGNORECASE)
+
+
+def clean_album(title: str) -> str:
+    """Drop '(Box Set)', '(Deluxe Edition)', etc. so the search matches."""
+    return _EDITION_RE.sub("", title).strip(" -–—")
+
+
+def _norm(s: str) -> str:
+    """Loose key for title comparison: lowercase alphanumerics only."""
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def _title_score(query: str, title: str) -> float:
+    """Fraction of the query's words that appear in the candidate title."""
+    q = set(re.findall(r"[a-z0-9]+", (query or "").lower()))
+    t = set(re.findall(r"[a-z0-9]+", (title or "").lower()))
+    return len(q & t) / len(q) if q else 0.0
+
+
+def _is_audio_medium(medium: dict) -> bool:
+    """True for CD/vinyl/digital mediums, False for DVD/Blu-ray/video."""
+    fmt = (medium.get("format") or "").lower()
+    return not any(v in fmt for v in ("dvd", "blu", "video", "vhs"))
 
 
 # --- files ------------------------------------------------------------------
@@ -555,6 +591,119 @@ def apply_release(folder: Path, files: list[Path], rel: ReleaseMeta,
     return written
 
 
+def resolve_boxset(artist: str, album: str, yes: bool):
+    """Find the multi-disc box-set release, returning (raw_release, ReleaseMeta).
+
+    Prefers the candidate with the most discs (box sets are big); interactively
+    lets the user confirm/pick. Returns None if nothing suitable is found.
+    """
+    album = clean_album(album)
+    results = search_releases(artist=artist or None, album=album, limit=25) \
+        or search_releases(query=f"{artist} {album}".strip(), limit=25)
+    multi = [r for r in results if (r.get("medium-count") or 1) > 1]
+    if not multi:
+        print(f"  no multi-disc release found for: {artist} - {album}".rstrip(" -"))
+        return None
+    # Best = closest title first, then most discs (title must dominate, or a
+    # bigger unrelated box set would win).
+    multi.sort(key=lambda r: (_title_score(album, r.get("title", "")),
+                              r.get("medium-count") or 1), reverse=True)
+    if yes:
+        chosen = multi[0]
+        print(f"  box set: {_describe_result(chosen)} — "
+              f"{chosen.get('medium-count')} discs · {chosen['id']}")
+    else:
+        rid = choose_search_result(multi, 0)
+        if not rid:
+            return None
+        chosen = next(r for r in multi if r["id"] == rid)
+    raw = mb.get_release_by_id(
+        chosen["id"],
+        includes=["recordings", "artists", "artist-credits", "release-groups"],
+    )["release"]
+    return raw, fetch_release(chosen["id"])
+
+
+def _match_disc(mediums: list[dict], n_files: int,
+                disc_name: str, disc_no: int | None) -> int | None:
+    """Pick the medium index (1-based) for a subfolder of a box set.
+
+    Filters to audio discs whose track count equals the file count, then, if
+    several remain, disambiguates by disc-title similarity.
+    """
+    cands = [(i, m) for i, m in enumerate(mediums, start=1)
+             if _is_audio_medium(m) and (m.get("track-count") or 0) == n_files]
+    if not cands:
+        return None
+    if len(cands) == 1:
+        return cands[0][0]
+    key = _norm(disc_name)
+    scored = [(i, m) for i, m in cands if key and key in _norm(m.get("title", ""))]
+    if len(scored) == 1:
+        return scored[0][0]
+    if disc_no and 1 <= disc_no <= len(mediums):  # last resort: the literal number
+        for i, _ in cands:
+            if i == disc_no:
+                return i
+    return None
+
+
+def run_boxset(args) -> int:
+    parent = args.folder
+    artist, album_raw, _ = parse_folder_name(parent.name)
+    discs = [d for d in sorted(parent.iterdir())
+             if d.is_dir() and find_audio_files(d)]
+    if not discs:
+        print(f"error: no disc subfolders with audio under {parent}",
+              file=sys.stderr)
+        return 2
+    print(f"box set: {parent.name}\n  {len(discs)} disc folder(s)\n")
+
+    try:
+        found = resolve_boxset(artist, album_raw, args.yes)
+    except mb.WebServiceError as e:
+        print(f"error: MusicBrainz request failed: {e}", file=sys.stderr)
+        return 1
+    if not found:
+        return 1
+    raw, rel = found
+    mediums = raw.get("medium-list", [])
+    credit = raw.get("artist-credit") or []
+    print()
+
+    processed = 0
+    log: list[str] = []
+    for d in discs:
+        files = find_audio_files(d)
+        _, disc_name, disc_no = parse_folder_name(d.name)
+        pos = _match_disc(mediums, len(files), disc_name, disc_no)
+        print(f"=== {d.name} ({len(files)} files) ===")
+        if pos is None:
+            print(f"  skipped: no matching {len(files)}-track disc in this box set.")
+            log.append(f"SKIP   {d.name}  (no disc match)")
+            print()
+            continue
+        medium = mediums[pos - 1]
+        disc_rel = ReleaseMeta(
+            release_id=rel.release_id, album=rel.album,
+            album_artist=rel.album_artist, album_artist_id=rel.album_artist_id,
+            date=rel.date, tracks=_medium_tracks(medium, pos, credit))
+        print(f"  -> disc {pos}: {medium.get('title') or rel.album}")
+        if apply_release(d, files, disc_rel, args):
+            processed += 1
+            log.append(f"TAGGED {d.name}  ->  {rel.album}, disc {pos} "
+                       f"({medium.get('title','')}), {len(files)} tracks")
+        else:
+            log.append(f"SKIP   {d.name}  (aborted / dry-run)")
+        print()
+    summary = f"box set complete: wrote {processed}/{len(discs)} disc(s)."
+    print(summary)
+    if args.log:
+        write_batch_log(args.log, parent, log, summary)
+        print(f"log written: {args.log}")
+    return 0
+
+
 def run_batch(args) -> int:
     albums = [d for d in sorted(args.folder.iterdir())
               if d.is_dir() and find_audio_files(d)]
@@ -607,7 +756,7 @@ def write_batch_log(path: Path, root: Path, entries: list[str],
         fh.write(f"{header}{body}\n{summary}\n\n")
 
 
-def build_args(folder, *, batch=False, apply=False, cover=True,
+def build_args(folder, *, batch=False, boxset=False, apply=False, cover=True,
                cover_size="500", rename=True, log=None) -> SimpleNamespace:
     """Construct the options object that run_batch/apply_release expect.
 
@@ -615,7 +764,7 @@ def build_args(folder, *, batch=False, apply=False, cover=True,
     dry-run (preview); the job always runs unattended (yes=True).
     """
     return SimpleNamespace(
-        folder=Path(folder), batch=batch,
+        folder=Path(folder), batch=batch, box_set=boxset,
         release_id=None, disc_id=None, search=None,
         no_rename=not rename, no_cover=not cover, cover_size=cover_size,
         dry_run=not apply, yes=True, log=Path(log) if log else None)
@@ -629,6 +778,8 @@ def run_job(args, out=None) -> int:
     """
     def _do() -> int:
         mb_init()
+        if getattr(args, "box_set", False):
+            return run_boxset(args)
         if args.batch:
             return run_batch(args)
         if not args.folder.is_dir():
@@ -668,6 +819,9 @@ def main(argv=None) -> int:
     ap.add_argument("--batch", action="store_true",
                     help="treat FOLDER as a parent of album subfolders and "
                          "process each one (identified by its folder name)")
+    ap.add_argument("--box-set", action="store_true",
+                    help="treat FOLDER as one box set whose subfolders are its "
+                         "discs; map each subfolder to a disc of one release")
     ap.add_argument("--log", type=Path, metavar="FILE",
                     help="append a per-folder match/skip summary to FILE "
                          "(batch mode)")
@@ -691,6 +845,8 @@ def main(argv=None) -> int:
 
     mb_init()
 
+    if args.box_set:
+        return run_boxset(args)
     if args.batch:
         return run_batch(args)
 
