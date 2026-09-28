@@ -191,6 +191,14 @@ def search_releases(query: str | None = None, artist: str | None = None,
     return res.get("release-list", [])
 
 
+def search_recordings(artist: str | None, title: str, limit: int = 10) -> list[dict]:
+    """Search individual recordings (tracks) by artist + title, fielded."""
+    kwargs: dict = {"limit": limit, "recording": title}
+    if artist:
+        kwargs["artist"] = artist
+    return mb.search_recordings(**kwargs).get("recording-list", [])
+
+
 # Names that mean "compilation" — searching these as an artist hurts matching.
 _VA_NAMES = {"various artists", "various", "va", "v.a.", "v/a", "soundtrack"}
 
@@ -468,6 +476,142 @@ def resolve_release(args, n_files: int) -> ReleaseMeta | None:
     return None
 
 
+def _split_query(query: str) -> tuple[str, str]:
+    """Turn a search string into (artist, title). "Artist - Title" splits on
+    the last ' - '; otherwise the whole thing is the title (broader search)."""
+    if " - " in query:
+        artist, title = query.rsplit(" - ", 1)
+        return artist.strip(), title.strip()
+    return "", query.strip()
+
+
+def _derive_query(path: Path) -> str:
+    """Guess a search string from a file's existing tags, else its filename."""
+    try:
+        audio = mutagen.File(str(path), easy=True)
+    except Exception:  # noqa: BLE001
+        audio = None
+    if audio and audio.tags:
+        artist = (audio.get("artist") or [""])[0]
+        title = (audio.get("title") or [""])[0]
+        junk = ("", "unknown artist", "unknown title")
+        looks_generic = re.fullmatch(r"track\s*\d+", title.strip(), re.I)
+        if title and title.lower() not in junk and not looks_generic:
+            return f"{artist} - {title}".strip(" -") if artist.lower() not in junk \
+                else title
+    # Fall back to the filename minus any leading "NN - " track number.
+    return re.sub(r"^\d+\s*[-.]\s*", "", path.stem).strip()
+
+
+def _best_release_for_recording(rec: dict) -> dict | None:
+    """Pick the most canonical release a recording appears on: prefer an
+    Official studio Album, then the earliest date."""
+    rels = rec.get("release-list", [])
+    if not rels:
+        return None
+
+    return sorted(rels, key=_release_rank)[0]
+
+
+def _release_rank(r: dict):
+    rg = r.get("release-group", {})
+    return (rg.get("primary-type", "") != "Album",   # albums before comps/singles
+            r.get("status", "") != "Official",        # official before promo/bootleg
+            r.get("date") or "9999")                  # earliest (original) first
+
+
+def _recording_rank(rec: dict):
+    """Rank a recording by how canonical its best release is, then popularity."""
+    br = _best_release_for_recording(rec)
+    base = _release_rank(br) if br else (True, True, "9999")
+    return (*base, -len(rec.get("release-list", [])))
+
+
+def _track_on_release(rel: ReleaseMeta, title: str, recording_id: str = ""):
+    """Find a track on a release by recording id, then exact, then loose title."""
+    tkey = _norm(title)
+    return (recording_id and next((t for t in rel.tracks
+                                   if t.recording_id == recording_id), None)) \
+        or next((t for t in rel.tracks if _norm(t.title) == tkey), None) \
+        or next((t for t in rel.tracks if tkey and tkey in _norm(t.title)), None)
+
+
+def _resolve_track_by_album(artist: str, title: str,
+                            album_hint: str) -> ReleaseMeta | None:
+    """Pin a track by searching for the named album directly (accurate) and
+    locating the song within it — used when the user supplies an album."""
+    key = _norm(album_hint)
+    cands = search_releases(artist=artist or None, album=album_hint, limit=12)
+
+    def rank(r):  # exact album title, then official studio album, then earliest
+        return (_norm(r.get("title", "")) != key, *_release_rank(r))
+    for r in sorted(cands, key=rank):
+        rel = fetch_release(r["id"])
+        track = _track_on_release(rel, title)
+        if track:
+            print(f"  matched album {rel.album!r} ({rel.year}): "
+                  f"{track.artist} — {track.title}")
+            rel.tracks = [track]
+            return rel
+    return None
+
+
+def resolve_single_track(query: str, yes: bool,
+                         album_hint: str | None = None) -> ReleaseMeta | None:
+    """Identify one track from a search string and return a ReleaseMeta holding
+    just that track. An album_hint pins which release the album/year come from
+    (a song appears on many); otherwise the most canonical release is used."""
+    artist, title = _split_query(query)
+    if not title:
+        print("  give me something to search for (a song title).")
+        return None
+
+    # With an album hint, search releases directly — far more accurate than the
+    # incomplete per-recording release lists.
+    if album_hint:
+        rel = _resolve_track_by_album(artist, title, album_hint)
+        if rel:
+            return rel
+        print(f"  couldn't find {title!r} on an album like {album_hint!r}; "
+              f"falling back to a track search.")
+
+    recs = search_recordings(artist or None, title, limit=10)
+    if not recs:
+        print(f"  no recordings found for: {query!r}")
+        return None
+
+    def describe(rec):
+        who = _join_artist_credit(rec.get("artist-credit", []))[0]
+        br = _best_release_for_recording(rec) or {}
+        return f"{who} — {rec.get('title','')}  ·  {br.get('title','?')} " \
+               f"({(br.get('date','') or '')[:4] or '????'})"
+
+    if yes:
+        rec = min(recs, key=_recording_rank)  # most canonical release wins
+        print(f"  matched: {describe(rec)}")
+    else:
+        print("\n  Which recording?")
+        for i, rec in enumerate(recs, 1):
+            print(f"   [{i}] {describe(rec)}")
+        print("   [0] none  (or Enter to skip)")
+        sel = _ask("  Pick [number]: ")
+        if sel in ("", "0") or not sel.isdigit() or not (1 <= int(sel) <= len(recs)):
+            return None
+        rec = recs[int(sel) - 1]
+
+    br = _best_release_for_recording(rec)
+    if not br:
+        print("  that recording isn't on any release MusicBrainz knows.")
+        return None
+    rel = fetch_release(br["id"])
+    track = _track_on_release(rel, rec.get("title", ""), rec["id"])
+    if track is None:
+        print("  couldn't locate the track on its release.")
+        return None
+    rel.tracks = [track]
+    return rel
+
+
 def _narrow_to_disc(rel: ReleaseMeta, disc_no: int) -> ReleaseMeta:
     """Keep only the tracks of one disc (their number/discnumber already set)."""
     rel.tracks = [t for t in rel.tracks if t.disc == disc_no]
@@ -712,6 +856,31 @@ def run_boxset(args) -> int:
     return 0
 
 
+def run_single_file(args) -> int:
+    """Tag one audio file, identified from --search or its existing tags/name."""
+    path = args.folder  # a file in single-file mode
+    if path.suffix.lower() not in AUDIO_EXTS:
+        print(f"error: not an audio file: {path}", file=sys.stderr)
+        return 2
+    query = args.search or _derive_query(path)
+    if not query:
+        print("error: can't tell what this song is. Pass --search "
+              "\"Artist - Title\".", file=sys.stderr)
+        return 2
+    album_hint = getattr(args, "album", None)
+    print(f"single file: {path.name}\n  searching: {query}"
+          + (f"  (album: {album_hint})" if album_hint else ""))
+    try:
+        rel = resolve_single_track(query, args.yes, album_hint)
+    except mb.WebServiceError as e:
+        print(f"error: MusicBrainz request failed: {e}", file=sys.stderr)
+        return 1
+    if rel is None:
+        return 1
+    apply_release(path.parent, [path], rel, args)
+    return 0
+
+
 def run_batch(args) -> int:
     albums = [d for d in sorted(args.folder.iterdir())
               if d.is_dir() and find_audio_files(d)]
@@ -764,8 +933,9 @@ def write_batch_log(path: Path, root: Path, entries: list[str],
         fh.write(f"{header}{body}\n{summary}\n\n")
 
 
-def build_args(folder, *, batch=False, boxset=False, disc_as_album=False,
-               apply=False, cover=True, cover_size="500", rename=True,
+def build_args(folder, *, batch=False, boxset=False, single_file=False,
+               disc_as_album=False, search=None, album=None, apply=False,
+               cover=True, cover_size="500", rename=True,
                log=None) -> SimpleNamespace:
     """Construct the options object that run_batch/apply_release expect.
 
@@ -774,8 +944,8 @@ def build_args(folder, *, batch=False, boxset=False, disc_as_album=False,
     """
     return SimpleNamespace(
         folder=Path(folder), batch=batch, box_set=boxset,
-        disc_as_album=disc_as_album,
-        release_id=None, disc_id=None, search=None,
+        single_file=single_file, disc_as_album=disc_as_album,
+        release_id=None, disc_id=None, search=search, album=album,
         no_rename=not rename, no_cover=not cover, cover_size=cover_size,
         dry_run=not apply, yes=True, log=Path(log) if log else None)
 
@@ -788,6 +958,8 @@ def run_job(args, out=None) -> int:
     """
     def _do() -> int:
         mb_init()
+        if getattr(args, "single_file", False) or args.folder.is_file():
+            return run_single_file(args)
         if getattr(args, "box_set", False):
             return run_boxset(args)
         if args.batch:
@@ -821,7 +993,9 @@ def main(argv=None) -> int:
     _fix_console_encoding()
     ap = argparse.ArgumentParser(
         prog=APP_NAME, description="Tag ripped CD tracks from MusicBrainz.")
-    ap.add_argument("folder", type=Path, help="folder of ripped audio files")
+    ap.add_argument("folder", type=Path,
+                    help="a folder of ripped audio files, or a single audio "
+                         "file to tag (use --search to name it)")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--release-id", help="MusicBrainz release MBID")
     g.add_argument("--disc-id", help="MusicBrainz disc id")
@@ -835,6 +1009,8 @@ def main(argv=None) -> int:
     ap.add_argument("--disc-as-album", action="store_true",
                     help="box-set mode: tag each disc as its own album (album = "
                          "disc title) instead of one album spanning all discs")
+    ap.add_argument("--album", help="single-file mode: pin which album the track "
+                                    "is from, e.g. --album \"No Fences\"")
     ap.add_argument("--log", type=Path, metavar="FILE",
                     help="append a per-folder match/skip summary to FILE "
                          "(batch mode)")
@@ -852,12 +1028,14 @@ def main(argv=None) -> int:
                     help="don't ask for confirmation")
     args = ap.parse_args(argv)
 
-    if not args.folder.is_dir():
-        print(f"error: not a folder: {args.folder}", file=sys.stderr)
+    if not args.folder.exists():
+        print(f"error: no such file or folder: {args.folder}", file=sys.stderr)
         return 2
 
     mb_init()
 
+    if args.folder.is_file():
+        return run_single_file(args)
     if args.box_set:
         return run_boxset(args)
     if args.batch:

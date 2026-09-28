@@ -50,26 +50,43 @@ class App(tk.Tk):
 
         top = ttk.Frame(self)
         top.pack(fill="x", **pad)
-        ttk.Label(top, text="Music folder:").pack(side="left")
+        self.path_label = ttk.Label(top, text="Music folder:")
+        self.path_label.pack(side="left")
         self.folder_var = tk.StringVar()
         ttk.Entry(top, textvariable=self.folder_var).pack(
             side="left", fill="x", expand=True, padx=6)
         ttk.Button(top, text="Browse…", command=self._browse).pack(side="left")
 
-        mode = ttk.LabelFrame(self, text="What is this folder?")
+        mode = ttk.LabelFrame(self, text="What are you tagging?")
         mode.pack(fill="x", **pad)
         self.mode_var = tk.StringVar(value="single")
-        ttk.Radiobutton(mode, variable=self.mode_var, value="single",
-                        text="A single album").grid(
-            row=0, column=0, sticky="w", padx=6, pady=1)
-        ttk.Radiobutton(mode, variable=self.mode_var, value="batch",
-                        text="A folder of album subfolders (batch)").grid(
-            row=1, column=0, sticky="w", padx=6, pady=1)
-        ttk.Radiobutton(mode, variable=self.mode_var, value="boxset",
-                        text="A box set (subfolders are its discs)").grid(
-            row=2, column=0, sticky="w", padx=6, pady=1)
+        for i, (val, txt) in enumerate([
+            ("single", "A single album (folder)"),
+            ("batch", "A folder of album subfolders (batch)"),
+            ("boxset", "A box set (subfolders are its discs)"),
+            ("file", "A single track (one file)"),
+        ]):
+            ttk.Radiobutton(mode, variable=self.mode_var, value=val, text=txt,
+                            command=self._mode_changed).grid(
+                row=i, column=0, sticky="w", padx=6, pady=1)
+
+        # Single-track fields (shown only in "file" mode)
+        self.track_frame = ttk.LabelFrame(self, text="Single track details")
+        ttk.Label(self.track_frame, text="Song (Artist - Title):").grid(
+            row=0, column=0, sticky="w", padx=6, pady=2)
+        self.search_var = tk.StringVar()
+        ttk.Entry(self.track_frame, textvariable=self.search_var, width=48).grid(
+            row=0, column=1, sticky="we", padx=6, pady=2)
+        ttk.Label(self.track_frame, text="Album (optional):").grid(
+            row=1, column=0, sticky="w", padx=6, pady=2)
+        self.album_var = tk.StringVar()
+        ttk.Entry(self.track_frame, textvariable=self.album_var, width=48).grid(
+            row=1, column=1, sticky="we", padx=6, pady=2)
+        self.track_frame.columnconfigure(1, weight=1)
+        # not packed yet; _mode_changed shows/hides it
 
         opts = ttk.LabelFrame(self, text="Options")
+        self.opts_frame = opts
         opts.pack(fill="x", **pad)
         self.cover_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(opts, text="Embed cover art", variable=self.cover_var,
@@ -112,24 +129,44 @@ class App(tk.Tk):
 
     # --- actions ------------------------------------------------------------
 
+    def _mode_changed(self):
+        is_file = self.mode_var.get() == "file"
+        self.path_label.config(text="Audio file:" if is_file else "Music folder:")
+        if is_file:
+            self.track_frame.pack(fill="x", padx=8, pady=4, before=self.opts_frame)
+        else:
+            self.track_frame.pack_forget()
+
     def _browse(self):
-        d = filedialog.askdirectory(title="Choose a music folder")
-        if d:
-            self.folder_var.set(d)
+        if self.mode_var.get() == "file":
+            p = filedialog.askopenfilename(
+                title="Choose an audio file",
+                filetypes=[("Audio", "*.mp3 *.flac *.m4a *.ogg *.opus *.wav"),
+                           ("All files", "*.*")])
+        else:
+            p = filedialog.askdirectory(title="Choose a music folder")
+        if p:
+            self.folder_var.set(p)
 
     def _start(self, apply: bool):
         folder = self.folder_var.get().strip()
         if not folder:
-            self._append("Please choose a music folder first.\n")
+            self._append("Please choose a folder or file first.\n")
+            return
+        mode = self.mode_var.get()
+        if mode == "file" and not self.search_var.get().strip():
+            self._append("For a single track, type the song as 'Artist - Title'.\n")
             return
         if self.worker and self.worker.is_alive():
             return
         self._clear()
         self._set_running(True, apply)
 
-        mode = self.mode_var.get()
         args = cdtag.build_args(
             folder, batch=(mode == "batch"), boxset=(mode == "boxset"),
+            single_file=(mode == "file"),
+            search=(self.search_var.get().strip() or None) if mode == "file" else None,
+            album=(self.album_var.get().strip() or None) if mode == "file" else None,
             disc_as_album=self.disc_album_var.get(),
             apply=apply, cover=self.cover_var.get(),
             cover_size=self.size_var.get(), rename=self.rename_var.get())

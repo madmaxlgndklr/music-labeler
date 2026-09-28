@@ -71,6 +71,11 @@ cdtag "/path/to/album" --release-id 47200511-4174-4424-911c-111a03805a9e
 
 # Preview only; pick cover size; keep filenames
 cdtag "/path/to/album" --dry-run --cover-size 1200 --no-rename
+
+# A single loose track — point at the file and name the song
+cdtag "/path/to/09 Track 9.mp3" --search "Garth Brooks - It's Midnight Cinderella"
+# ...and pin the album when a song appears on several
+cdtag "/path/to/song.mp3" --search "Garth Brooks - The Thunder Rolls" --album "No Fences"
 ```
 
 Windows users of the standalone CLI: substitute `cdtag.exe` and Windows paths,
@@ -105,6 +110,14 @@ track count, disambiguated by disc title), and tags every track with the box
 set as the album and the right disc number. DVD/video discs in the release are
 ignored. Use this instead of *batch* when the subfolders aren't standalone
 albums — batch would search each disc name as its own album and mis-match.
+
+### Single tracks
+
+For one loose file (a stray rip, a single), pick **"A single track"** in the app
+(or point the CLI at the file). Type the song as **Artist - Title**; because a
+song appears on many releases, add the **Album** to pin the exact one and get the
+right year and track number. Without an album it picks the most canonical release
+(official studio album, earliest year), or lists options to choose from.
 
 In batch mode with `--yes`, each folder is matched to the pressing whose track
 count fits and, among those, the **earliest-dated** one (truest original release
